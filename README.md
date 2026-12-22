@@ -1,16 +1,10 @@
 # MinimalCam
 
-Aplicación minimalista de cámara para Android construida con **Kotlin**, **Jetpack Compose** y **CameraX 1.6.2** (sobre Camera2 nativo), orientada a dispositivos Android 16 (API 36) como el Xiaomi Redmi Note 13 4G (Snapdragon 685).
+Aplicación minimalista de cámara para Android construida con **Kotlin**, **Jetpack Compose**, **Material 3 Expressive + Material You** y **CameraX 1.6.2** (sobre Camera2 nativo), orientada a Android 16 (API 36).
 
 ## Características
-- Interfaz minimalista bloqueada en vertical: viewfinder, botón superior de relación de aspecto, selector de zoom y obturador.
-- Relaciones de aspecto **`4:3`**, **`16:9`** y **`1:1`** funcionando en orientación vertical mediante `UseCaseGroup` + `ViewPort` (encuadre WYSIWYG).
-- Zoom rápido **`1x`**, **`2x`** y **`5x`** ajustado automáticamente al rango del sensor.
-- **Reducción de ruido desactivada** (`CaptureRequest.NOISE_REDUCTION_MODE = NOISE_REDUCTION_MODE_OFF`) vía `Camera2Interop` cuando el sensor lo soporta.
-- **HDR condicional** vía CameraX Extensions (`ExtensionMode.AUTO`) si el fabricante (HAL de Xiaomi) lo expone; en caso contrario, usa el pipeline estándar de Camera2 respetando `NOISE_REDUCTION_MODE_OFF`.
-- Guardado directo en galería (`Pictures/MinimalCam`) mediante `MediaStore` sin permisos adicionales de almacenamiento.
-
-## Compilar el APK en GitHub Actions
-1. Crea un repositorio nuevo en GitHub y sube el contenido de esta carpeta a la rama `main`.
-2. Ve a la pestaña **Actions** en GitHub y abre la ejecución de **Build Debug APK**.
-3. Al finalizar, descarga el artefacto **`MinimalCam-debug-apk`** (`app-debug.apk`) e instálalo en tu teléfono.
+- **Material 3 Expressive y Material You:** Tematización dinámica desde el fondo de pantalla del sistema (`dynamicDarkColorScheme` / `dynamicLightColorScheme`), físicas de resorte `MotionScheme.expressive()` y contenedores con esquinas redondeadas de `28.dp`.
+- **Layout sin superposiciones:** El viewfinder vive en un recuadro centrado con márgenes laterales (`20.dp`) y esquinas redondeadas, separado del botón superior de formato y de los controles inferiores de zoom y obturador.
+- **Formatos `4:3`, `16:9` (horizontal en agarre vertical) y `1:1`:** Todas las proporciones funcionan sosteniendo el teléfono en vertical mediante `UseCaseGroup` + `ViewPort` (encuadre WYSIWYG), usando `ImplementationMode.EMBEDDED` para animaciones y recortes limpios.
+- **Zoom `1x`, `2x` y `5x`** en un grupo conectado expresivo, ajustado automáticamente al rango del sensor.
+- **Sin reducción de ruido** (`NOISE_REDUCTION_MODE_OFF`) vía `Camera2Interop` cuando el sensor lo soporta, y **HDR condicional** vía CameraX Extensions (`ExtensionMode.AUTO`) si el fabricante lo expone.

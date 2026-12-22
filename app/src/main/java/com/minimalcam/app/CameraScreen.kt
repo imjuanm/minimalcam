@@ -9,7 +9,6 @@ import android.provider.MediaStore
 import android.util.Rational
 import android.view.Surface
 import android.widget.Toast
-import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -90,7 +89,8 @@ enum class CameraAspectRatio(
     fun next(): CameraAspectRatio = entries[(ordinal + 1) % entries.size]
 }
 
-@OptIn(ExperimentalCamera2Interop::class, ExperimentalMaterial3ExpressiveApi::class)
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CameraScreen() {
     val context = LocalContext.current
