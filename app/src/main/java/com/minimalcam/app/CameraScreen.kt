@@ -2,11 +2,15 @@ package com.minimalcam.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.util.Rational
+import android.util.Size
 import android.view.Surface
 import android.widget.Toast
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -15,9 +19,11 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.compose.CameraXViewfinder
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
@@ -27,14 +33,22 @@ import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
+import androidx.camera.viewfinder.compose.MutableCoordinateTransformer
 import androidx.camera.viewfinder.core.ImplementationMode
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,6 +57,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -57,6 +72,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,14 +80,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.concurrent.futures.await
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 enum class CameraAspectRatio(
     val label: String,
@@ -103,8 +134,39 @@ fun CameraScreen() {
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var isCapturing by remember { mutableStateOf(false) }
 
+    // Estado de toque para enfocar
+    val coordinateTransformer = remember { MutableCoordinateTransformer() }
+    var focusIndicatorOffset by remember { mutableStateOf<Offset?>(null) }
+    var focusTriggerId by remember { mutableIntStateOf(0) }
+
+    // Última foto guardada y su miniatura para el botón de galería
+    var lastPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var lastPhotoThumbnail by remember { mutableStateOf<ImageBitmap?>(null) }
+
     val zoomLevels = listOf(1f, 2f, 5f)
     val motionScheme = MaterialTheme.motionScheme
+
+    // Oculta el aro de enfoque tras ~900 ms
+    LaunchedEffect(focusTriggerId) {
+        if (focusTriggerId > 0) {
+            delay(900L)
+            focusIndicatorOffset = null
+        }
+    }
+
+    // Carga la miniatura de la última foto tomada en segundo plano
+    LaunchedEffect(lastPhotoUri) {
+        val uri = lastPhotoUri ?: return@LaunchedEffect
+        lastPhotoThumbnail = withContext(Dispatchers.IO) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    context.contentResolver.loadThumbnail(uri, Size(128, 128), null).asImageBitmap()
+                } else {
+                    null
+                }
+            }.getOrNull()
+        }
+    }
 
     LaunchedEffect(aspectRatio, lifecycleOwner) {
         val provider = ProcessCameraProvider.awaitInstance(context)
@@ -202,7 +264,7 @@ fun CameraScreen() {
             .systemBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Botón superior de relación de aspecto (estilo píldora Material 3 Expressive)
+        // 1. Botón superior de relación de aspecto (píldora Material 3 Expressive)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -225,7 +287,7 @@ fun CameraScreen() {
             }
         }
 
-        // 2. Viewfinder enmarcado con márgenes y esquinas redondeadas (28.dp - ExtraLarge M3E)
+        // 2. Viewfinder enmarcado con márgenes, esquinas redondeadas (28.dp) y tap-to-focus
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
@@ -271,16 +333,67 @@ fun CameraScreen() {
                         CameraXViewfinder(
                             surfaceRequest = request,
                             implementationMode = ImplementationMode.EMBEDDED,
+                            coordinateTransformer = coordinateTransformer,
                             contentScale = ContentScale.Crop,
                             alignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(camera, request) {
+                                    detectTapGestures { tapOffset ->
+                                        focusIndicatorOffset = tapOffset
+                                        focusTriggerId++
+
+                                        val sensorOffset = with(coordinateTransformer) {
+                                            tapOffset.transform()
+                                        }
+                                        val meteringFactory = SurfaceOrientedMeteringPointFactory(
+                                            request.resolution.width.toFloat(),
+                                            request.resolution.height.toFloat()
+                                        )
+                                        val focusPoint = meteringFactory.createPoint(
+                                            sensorOffset.x,
+                                            sensorOffset.y
+                                        )
+                                        val action = FocusMeteringAction.Builder(focusPoint)
+                                            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                            .build()
+                                        camera?.cameraControl?.startFocusAndMetering(action)
+                                    }
+                                }
                         )
+                    }
+
+                    // Indicador visual del punto de enfoque
+                    val currentFocusOffset = focusIndicatorOffset
+                    AnimatedVisibility(
+                        visible = currentFocusOffset != null,
+                        enter = fadeIn() + scaleIn(initialScale = 1.35f),
+                        exit = fadeOut()
+                    ) {
+                        currentFocusOffset?.let { offset ->
+                            Box(
+                                modifier = Modifier
+                                    .offset {
+                                        val halfSizePx = 32.dp.toPx()
+                                        IntOffset(
+                                            (offset.x - halfSizePx).roundToInt(),
+                                            (offset.y - halfSizePx).roundToInt()
+                                        )
+                                    }
+                                    .size(64.dp)
+                                    .border(
+                                        width = 2.dp,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = CircleShape
+                                    )
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 3. Controles inferiores dedicados: grupo de zoom (1x, 2x, 5x) + obturador expresivo
+        // 3. Controles inferiores dedicados: zoom (1x, 2x, 5x) + obturador + galería
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -288,7 +401,7 @@ fun CameraScreen() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Grupo conectado de zoom con tematización Material You y morph de forma
+            // Grupo conectado de zoom con tematización Material You
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -344,7 +457,7 @@ fun CameraScreen() {
                 }
             }
 
-            // Obturador expresivo con respuesta elástica al capturar
+            // Fila inferior: obturador centrado + botón de galería a la derecha
             val shutterScale by animateFloatAsState(
                 targetValue = if (isCapturing) 0.90f else 1f,
                 animationSpec = motionScheme.fastSpatialSpec(),
@@ -355,36 +468,104 @@ fun CameraScreen() {
                 animationSpec = motionScheme.fastSpatialSpec(),
                 label = "shutterCorner"
             )
+            val galleryIconColor = MaterialTheme.colorScheme.onSurfaceVariant
 
             Box(
                 modifier = Modifier
-                    .size(80.dp)
-                    .scale(shutterScale)
-                    .clip(CircleShape)
-                    .border(
-                        width = 4.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = CircleShape
-                    )
-                    .padding(7.dp)
-                    .clip(RoundedCornerShape(shutterInnerRadius))
-                    .background(
-                        if (isCapturing) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        }
-                    )
-                    .clickable(enabled = !isCapturing) {
-                        val captureUseCase = imageCapture ?: return@clickable
-                        isCapturing = true
-                        takePhoto(
-                            context = context,
-                            imageCapture = captureUseCase,
-                            onDone = { isCapturing = false }
+                    .fillMaxWidth()
+                    .padding(horizontal = 36.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                // Obturador centrado
+                Box(
+                    modifier = Modifier
+                        .size(80.dp)
+                        .scale(shutterScale)
+                        .clip(CircleShape)
+                        .border(
+                            width = 4.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape
                         )
+                        .padding(7.dp)
+                        .clip(RoundedCornerShape(shutterInnerRadius))
+                        .background(
+                            if (isCapturing) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        )
+                        .clickable(enabled = !isCapturing) {
+                            val captureUseCase = imageCapture ?: return@clickable
+                            isCapturing = true
+                            takePhoto(
+                                context = context,
+                                imageCapture = captureUseCase,
+                                onPhotoSaved = { uri ->
+                                    if (uri != null) {
+                                        lastPhotoUri = uri
+                                    }
+                                },
+                                onDone = { isCapturing = false }
+                            )
+                        }
+                )
+
+                // Botón derecho para abrir la última foto en la galería
+                Surface(
+                    onClick = { openLastPhotoInGallery(context, lastPhotoUri) },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(54.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = 1.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    val thumbnail = lastPhotoThumbnail
+                    if (thumbnail != null) {
+                        Image(
+                            bitmap = thumbnail,
+                            contentDescription = "Última foto tomada",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(15.dp)
+                        ) {
+                            val stroke = Stroke(
+                                width = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                            drawRoundRect(
+                                color = galleryIconColor,
+                                cornerRadius = CornerRadius(4.dp.toPx()),
+                                style = stroke
+                            )
+                            drawCircle(
+                                color = galleryIconColor,
+                                radius = size.minDimension * 0.11f,
+                                center = Offset(size.width * 0.32f, size.height * 0.32f)
+                            )
+                            val path = Path().apply {
+                                moveTo(size.width * 0.12f, size.height * 0.82f)
+                                lineTo(size.width * 0.42f, size.height * 0.50f)
+                                lineTo(size.width * 0.62f, size.height * 0.68f)
+                                lineTo(size.width * 0.76f, size.height * 0.54f)
+                                lineTo(size.width * 0.88f, size.height * 0.82f)
+                            }
+                            drawPath(path = path, color = galleryIconColor, style = stroke)
+                        }
                     }
-            )
+                }
+            }
         }
     }
 }
@@ -392,6 +573,7 @@ fun CameraScreen() {
 private fun takePhoto(
     context: Context,
     imageCapture: ImageCapture,
+    onPhotoSaved: (Uri?) -> Unit,
     onDone: () -> Unit
 ) {
     val contentValues = ContentValues().apply {
@@ -411,8 +593,8 @@ private fun takePhoto(
         ContextCompat.getMainExecutor(context),
         object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
+                onPhotoSaved(results.savedUri)
                 onDone()
-                Toast.makeText(context, "Foto guardada", Toast.LENGTH_SHORT).show()
             }
 
             override fun onError(exception: ImageCaptureException) {
@@ -421,4 +603,21 @@ private fun takePhoto(
             }
         }
     )
+}
+
+private fun openLastPhotoInGallery(context: Context, photoUri: Uri?) {
+    val intent = if (photoUri != null) {
+        Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(photoUri, "image/jpeg")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    } else {
+        Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+    }
+
+    runCatching {
+        context.startActivity(intent)
+    }.onFailure {
+        Toast.makeText(context, "No se encontró una app de galería", Toast.LENGTH_SHORT).show()
+    }
 }
