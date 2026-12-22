@@ -35,10 +35,11 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.viewfinder.compose.MutableCoordinateTransformer
 import androidx.camera.viewfinder.core.ImplementationMode
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -139,6 +140,10 @@ fun CameraScreen() {
     var focusIndicatorOffset by remember { mutableStateOf<Offset?>(null) }
     var focusTriggerId by remember { mutableIntStateOf(0) }
 
+    // Estado de parpadeo del viewfinder al tomar la foto
+    var flashTriggerId by remember { mutableIntStateOf(0) }
+    val flashAlpha = remember { Animatable(0f) }
+
     // Última foto guardada y su miniatura para el botón de galería
     var lastPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var lastPhotoThumbnail by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -151,6 +156,17 @@ fun CameraScreen() {
         if (focusTriggerId > 0) {
             delay(900L)
             focusIndicatorOffset = null
+        }
+    }
+
+    // Parpadeo breve del viewfinder al disparar el obturador
+    LaunchedEffect(flashTriggerId) {
+        if (flashTriggerId > 0) {
+            flashAlpha.snapTo(0.85f)
+            flashAlpha.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 160)
+            )
         }
     }
 
@@ -363,9 +379,18 @@ fun CameraScreen() {
                         )
                     }
 
+                    // Parpadeo de obturador sobre el viewfinder
+                    if (flashAlpha.value > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = flashAlpha.value))
+                        )
+                    }
+
                     // Indicador visual del punto de enfoque
                     val currentFocusOffset = focusIndicatorOffset
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = currentFocusOffset != null,
                         enter = fadeIn() + scaleIn(initialScale = 1.35f),
                         exit = fadeOut()
@@ -499,6 +524,7 @@ fun CameraScreen() {
                         .clickable(enabled = !isCapturing) {
                             val captureUseCase = imageCapture ?: return@clickable
                             isCapturing = true
+                            flashTriggerId++
                             takePhoto(
                                 context = context,
                                 imageCapture = captureUseCase,
