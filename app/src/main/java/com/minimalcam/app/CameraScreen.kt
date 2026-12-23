@@ -80,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -138,6 +139,7 @@ fun CameraScreen() {
         mutableStateOf(initial)
     }
     var selectedZoom by remember { mutableFloatStateOf(1f) }
+    var isFrontCamera by remember { mutableStateOf(false) }
     var surfaceRequest by remember { mutableStateOf<SurfaceRequest?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
@@ -192,9 +194,13 @@ fun CameraScreen() {
         }
     }
 
-    LaunchedEffect(aspectRatio, lifecycleOwner) {
+    LaunchedEffect(aspectRatio, isFrontCamera, lifecycleOwner) {
         val provider = ProcessCameraProvider.awaitInstance(context)
-        val baseSelector = CameraSelector.DEFAULT_BACK_CAMERA
+        val baseSelector = if (isFrontCamera) {
+            CameraSelector.DEFAULT_FRONT_CAMERA
+        } else {
+            CameraSelector.DEFAULT_BACK_CAMERA
+        }
 
         // HDR condicional vía CameraX Extensions (AUTO) si el dispositivo lo expone
         val cameraSelector = runCatching {
@@ -507,12 +513,86 @@ fun CameraScreen() {
             )
             val galleryIconColor = MaterialTheme.colorScheme.onSurfaceVariant
 
+            val flipRotation by animateFloatAsState(
+                targetValue = if (isFrontCamera) 180f else 0f,
+                animationSpec = motionScheme.defaultSpatialSpec(),
+                label = "flipRotation"
+            )
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 36.dp),
                 contentAlignment = Alignment.Center
             ) {
+                // Botón izquierdo para alternar cámara trasera / frontal
+                Surface(
+                    onClick = {
+                        isFrontCamera = !isFrontCamera
+                        selectedZoom = 1f
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .size(54.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = 1.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(15.dp)
+                            .rotate(flipRotation)
+                    ) {
+                        val stroke = Stroke(
+                            width = 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                        val inset = 2.dp.toPx()
+                        val arcDim = size.minDimension - inset * 2f
+                        val arcTopLeft = Offset(inset, inset)
+                        val arcSize = androidx.compose.ui.geometry.Size(arcDim, arcDim)
+
+                        // Arco superior + flecha derecha
+                        drawArc(
+                            color = galleryIconColor,
+                            startAngle = 205f,
+                            sweepAngle = 130f,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = stroke
+                        )
+                        val topArrow = Path().apply {
+                            moveTo(size.width * 0.86f, size.height * 0.22f)
+                            lineTo(size.width * 0.86f, size.height * 0.42f)
+                            lineTo(size.width * 0.66f, size.height * 0.40f)
+                        }
+                        drawPath(path = topArrow, color = galleryIconColor, style = stroke)
+
+                        // Arco inferior + flecha izquierda
+                        drawArc(
+                            color = galleryIconColor,
+                            startAngle = 25f,
+                            sweepAngle = 130f,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = stroke
+                        )
+                        val bottomArrow = Path().apply {
+                            moveTo(size.width * 0.14f, size.height * 0.78f)
+                            lineTo(size.width * 0.14f, size.height * 0.58f)
+                            lineTo(size.width * 0.34f, size.height * 0.60f)
+                        }
+                        drawPath(path = bottomArrow, color = galleryIconColor, style = stroke)
+                    }
+                }
+
                 // Obturador centrado
                 Box(
                     modifier = Modifier
@@ -540,6 +620,7 @@ fun CameraScreen() {
                             takePhoto(
                                 context = context,
                                 imageCapture = captureUseCase,
+                                isFrontCamera = isFrontCamera,
                                 onPhotoSaved = { uri ->
                                     if (uri != null) {
                                         lastPhotoUri = uri
@@ -611,6 +692,7 @@ fun CameraScreen() {
 private fun takePhoto(
     context: Context,
     imageCapture: ImageCapture,
+    isFrontCamera: Boolean,
     onPhotoSaved: (Uri?) -> Unit,
     onDone: () -> Unit
 ) {
@@ -620,11 +702,17 @@ private fun takePhoto(
         put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MinimalCam")
     }
 
+    val metadata = ImageCapture.Metadata().apply {
+        isReversedHorizontal = isFrontCamera
+    }
+
     val outputOptions = ImageCapture.OutputFileOptions.Builder(
         context.contentResolver,
         MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
         contentValues
-    ).build()
+    )
+        .setMetadata(metadata)
+        .build()
 
     imageCapture.takePicture(
         outputOptions,
