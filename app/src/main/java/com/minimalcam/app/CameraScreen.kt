@@ -128,7 +128,15 @@ fun CameraScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var aspectRatio by remember { mutableStateOf(CameraAspectRatio.RATIO_4_3) }
+    val prefs = remember {
+        context.getSharedPreferences("minimalcam_prefs", Context.MODE_PRIVATE)
+    }
+    var aspectRatio by remember {
+        val savedName = prefs.getString("last_aspect_ratio", null)
+        val initial = CameraAspectRatio.entries.firstOrNull { it.name == savedName }
+            ?: CameraAspectRatio.RATIO_4_3
+        mutableStateOf(initial)
+    }
     var selectedZoom by remember { mutableFloatStateOf(1f) }
     var surfaceRequest by remember { mutableStateOf<SurfaceRequest?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
@@ -288,7 +296,11 @@ fun CameraScreen() {
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                onClick = { aspectRatio = aspectRatio.next() },
+                onClick = {
+                    val nextRatio = aspectRatio.next()
+                    aspectRatio = nextRatio
+                    prefs.edit().putString("last_aspect_ratio", nextRatio.name).apply()
+                },
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
